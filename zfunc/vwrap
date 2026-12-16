@@ -1,0 +1,5 @@
+#!/bin/zsh
+
+vault write -wrap-ttl=8h -format=json sys/wrapping/wrap - \
+    | jq -r --arg vault_addr $VAULT_ADDR \
+    '.wrap_info.token | "env VAULT_ADDR=\($vault_addr) vault unwrap --format json --field data \(.) > creds.json"'
