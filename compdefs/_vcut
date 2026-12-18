@@ -1,0 +1,14 @@
+#compdef vcut
+
+_arguments -s -S \
+    '(-o --output)'{-o+,--output=}'[output file]:output file:_files' \
+    '(-c --copy -q --crf -s --scale)'{-c,--copy}'[stream copy, cut on keyframes]' \
+    '(-c --copy -q --crf)'{-q+,--crf=}'[x264 CRF, lower is better]:crf (default 23):' \
+    '(-c --copy -s --scale)'{-s+,--scale=}'[scale to height]:height:(480 720 1080)' \
+    '(-m --mute)'{-m,--mute}'[drop audio]' \
+    '(-y --force)'{-y,--force}'[overwrite existing output]' \
+    '(-n --dry-run)'{-n,--dry-run}'[print the ffmpeg command only]' \
+    '(- *)'{-h,--help}'[show help]' \
+    '1:video file:_files -g "*.(#i)(mp4|mkv|mov|avi|webm|ts|m4v)(-.)"' \
+    '2:start (SS, M:SS, H:MM:SS):' \
+    '3:end or +duration:'

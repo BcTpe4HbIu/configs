@@ -1,0 +1,161 @@
+#!/bin/zsh
+# Вырезать фрагмент видео по времени начала и конца.
+
+emulate -L zsh
+
+local usage='usage: vcut [options] INPUT START [END|+DURATION]
+
+Time: SS, M:SS or H:MM:SS, fractions allowed: 32, 1:32, 1:32.5, 1:02:03.
+No END: cut to the end of the file. +DURATION: clip length instead of END.
+
+Options:
+  -o, --output FILE  output file (default: INPUT_<start>-<end>.mp4 next to INPUT)
+  -c, --copy         stream copy: instant and lossless, but starts on the
+                     keyframe before START (may grab a few extra seconds)
+  -q, --crf N        x264 quality, lower is better (default 23)
+  -s, --scale H      scale to height H, e.g. 720
+  -m, --mute         drop audio
+  -y, --force        overwrite existing output
+  -n, --dry-run      print the ffmpeg command, do not run it
+  -h, --help         show this help
+
+Examples:
+  vcut cam.mp4 50 57                 # 0:50 -> 0:57
+  vcut cam.mp4 1:32 +7 -o snow.mp4   # 7 seconds from 1:32
+  vcut -c cam.mp4 1:00               # 1:00 -> end, no re-encode'
+
+local -a o_out o_copy o_crf o_scale o_mute o_force o_dry o_help
+zparseopts -D -E -F -- \
+    {o,-output}:=o_out {c,-copy}=o_copy {q,-crf}:=o_crf {s,-scale}:=o_scale \
+    {m,-mute}=o_mute {y,-force}=o_force {n,-dry-run}=o_dry {h,-help}=o_help \
+    || { print -u2 -r -- "$usage"; return 2 }
+
+if (( $#o_help )); then
+    print -r -- "$usage"
+    return 0
+fi
+
+# -E оставляет `--` среди позиционных аргументов
+argv=( "${(@)argv:#--}" )
+if (( $# < 2 || $# > 3 )); then
+    print -u2 -r -- "$usage"
+    return 2
+fi
+
+local input=$1 start_arg=$2 end_arg=$3
+# --output=FILE даёт значение "=FILE"
+local crf=${o_crf[-1]#=} scale=${o_scale[-1]#=}
+
+if [[ ! -f $input ]]; then
+    print -u2 -r -- "vcut: no such file: $input"
+    return 1
+fi
+if (( $#o_copy && ($#o_crf || $#o_scale) )); then
+    print -u2 -r -- "vcut: --copy does not re-encode, --crf and --scale need re-encoding"
+    return 2
+fi
+if [[ -n $crf && $crf != <-> ]] || [[ -n $scale && $scale != <-> ]]; then
+    print -u2 -r -- "vcut: --crf and --scale take an integer"
+    return 2
+fi
+
+# Время -> секунды. Дробной может быть только последняя часть,
+# минуты и секунды после двоеточия — меньше 60.
+local -F 3 start_s end_s dur_s acc
+local -a parts
+local name t p
+local -i i
+for name t in start "$start_arg" end "${end_arg#+}"; do
+    [[ $name == end && -z $end_arg ]] && continue
+    parts=( "${(@s.:.)t}" )
+    acc=0
+    for (( i = 1; i <= $#parts; i++ )); do
+        p=$parts[i]
+        if (( $#parts > 3 )) \
+            || [[ $p != <-> && ! ( i -eq $#parts && $p == <->.<-> ) ]] \
+            || (( i > 1 && p >= 60 )); then
+            print -u2 -r -- "vcut: bad time '$t', use SS, M:SS or H:MM:SS"
+            return 2
+        fi
+        (( acc = acc * 60 + p ))
+    done
+    (( ${name}_s = acc ))
+done
+
+if [[ $end_arg == +* ]]; then
+    (( dur_s = end_s, end_s = start_s + dur_s ))
+elif [[ -n $end_arg ]]; then
+    (( dur_s = end_s - start_s ))
+fi
+if [[ -n $end_arg ]] && (( dur_s <= 0 )); then
+    print -u2 -r -- "vcut: END must be after START"
+    return 2
+fi
+
+# file: — чтобы имя с двоеточием не приняли за протокол
+local total
+total=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "file:$input")
+if [[ $total == <->(|.<->) ]]; then
+    if (( start_s >= total )); then
+        print -u2 -r -- "vcut: START ${start_s}s is past the end of the file (${total}s)"
+        return 2
+    fi
+    if [[ -n $end_arg ]] && (( end_s > total )); then
+        print -u2 -r -- "vcut: warning: END ${end_s}s is past the end of the file (${total}s)"
+    fi
+fi
+
+local ext=mp4
+(( $#o_copy )) && ext=${${input:e}:-mp4}
+
+local out=${o_out[-1]#=}
+if [[ -z $out ]]; then
+    # Метки для имени: 50 -> 50s, 92 -> 1m32s, 3723 -> 1h02m03s
+    local -a labels
+    local -i s
+    for t in $start_s ${end_arg:+$end_s}; do
+        s=$t
+        if (( s >= 3600 )); then
+            printf -v t '%dh%02dm%02ds' $(( s / 3600 )) $(( s % 3600 / 60 )) $(( s % 60 ))
+        elif (( s >= 60 )); then
+            printf -v t '%dm%02ds' $(( s / 60 )) $(( s % 60 ))
+        else
+            t=${s}s
+        fi
+        labels+=( $t )
+    done
+    [[ -z $end_arg ]] && labels+=( end )
+    out=${input:r}_${(j:-:)labels}.$ext
+fi
+
+if [[ $out -ef $input ]]; then
+    print -u2 -r -- "vcut: output is the input file: $out"
+    return 2
+fi
+if [[ -e $out ]] && (( ! $#o_force && ! $#o_dry )); then
+    print -u2 -r -- "vcut: $out exists, use -y to overwrite"
+    return 1
+fi
+
+# Наличие файла проверено выше, поэтому ffmpeg получает -y; -nostdin — чтобы не съедал stdin в циклах
+local -a cmd=( ffmpeg -hide_banner -loglevel warning -stats -nostdin -y -ss $start_s -i "file:$input" )
+[[ -n $end_arg ]] && cmd+=( -t $dur_s )
+if (( $#o_copy )); then
+    cmd+=( -c copy )
+else
+    # yuv420p: 4:2:2/4:4:4-источник браузеры и мессенджеры не воспроизводят
+    cmd+=( -c:v libx264 -crf ${crf:-23} -pix_fmt yuv420p )
+    [[ -n $scale ]] && cmd+=( -vf "scale=-2:$scale" )
+    (( $#o_mute )) || cmd+=( -c:a aac )
+fi
+(( $#o_mute )) && cmd+=( -an )
+[[ ${(L)out:e} == (mp4|m4v|mov) ]] && cmd+=( -movflags +faststart )
+cmd+=( "file:$out" )
+
+if (( $#o_dry )); then
+    print -r -- ${(q-)cmd}
+    return 0
+fi
+
+"${cmd[@]}" || return
+print -r -- "$out"
