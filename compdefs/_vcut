@@ -2,7 +2,9 @@
 
 _arguments -s -S \
     '(-o --output)'{-o+,--output=}'[output file]:output file:_files' \
-    '(-c --copy -q --crf -s --scale)'{-c,--copy}'[stream copy, cut on keyframes]' \
+    '(-x --speed -f --fit -c --copy)'{-x+,--speed=}'[play N times faster, below 1 slows down]:speed:(0.5 1.5 2 4 8 16)' \
+    '(-x --speed -f --fit -c --copy)'{-f+,--fit=}'[pick the speed so the result lasts TIME]:result length (SS, M:SS):' \
+    '(-c --copy -q --crf -s --scale -x --speed -f --fit)'{-c,--copy}'[stream copy, cut on keyframes]' \
     '(-c --copy -q --crf)'{-q+,--crf=}'[x264 CRF, lower is better]:crf (default 23):' \
     '(-c --copy -s --scale)'{-s+,--scale=}'[scale to height]:height:(480 720 1080)' \
     '(-m --mute)'{-m,--mute}'[drop audio]' \
